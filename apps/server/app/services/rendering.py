@@ -52,9 +52,19 @@ def render_image_full(
     hi: float,
     stretch: str = "asinh",
 ) -> bytes:
-    """Render 8-bit grayscale PNG for an entire cutout array."""
+    """Render 8-bit grayscale PNG for an entire cutout array.
+
+    Pixels without data (NaN, e.g. grid pixels outside the native frame) are
+    transparent rather than painted at the stretch minimum; an array without
+    them stays a plain grayscale PNG.
+    """
     gray = apply_stretch(data, lo, hi, stretch)
-    img = Image.fromarray(gray, "L")
+    has_data = np.isfinite(data)
+    if has_data.all():
+        img = Image.fromarray(gray, "L")
+    else:
+        alpha = np.where(has_data, 255, 0).astype(np.uint8)
+        img = Image.fromarray(np.dstack([gray, alpha]), "LA")
     bio = io.BytesIO()
     img.save(bio, "PNG")
     return bio.getvalue()

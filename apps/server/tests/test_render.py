@@ -28,6 +28,22 @@ def test_render_image_full():
     assert img.size == (10, 10)
 
 
+def test_render_image_full_leaves_pixels_without_data_transparent():
+    # Grid pixels outside the native frame hold NaN: they are not sky at the
+    # stretch minimum and must not be painted as such.
+    data = np.linspace(0.0, 10.0, 100).reshape((10, 10)).astype(np.float32)
+    data[6:, :] = np.nan
+    png_bytes = render_image_full(data, lo=1.0, hi=9.0, stretch="asinh")
+
+    img = Image.open(io.BytesIO(png_bytes))
+    assert img.mode == "LA"
+    pixels = np.asarray(img)
+    assert (pixels[6:, :, 1] == 0).all()
+    assert (pixels[:6, :, 1] == 255).all()
+    gray = np.asarray(Image.open(io.BytesIO(render_image_full(data[:6], 1.0, 9.0))))
+    assert np.array_equal(pixels[:6, :, 0], gray)
+
+
 def test_render_image_slice_is_rgba():
     data = np.ones((20, 20), dtype=np.float32)
     wave = np.linspace(1.2, 1.4, 400).reshape((20, 20)).astype(np.float32)
