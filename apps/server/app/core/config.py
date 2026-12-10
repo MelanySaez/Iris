@@ -134,11 +134,13 @@ JOB_SNAPSHOT_LRU_SIZE = 32
 
 # Timeouts & retries
 HIPS_FETCH_TIMEOUT = 10.0
-TAP_QUERY_TIMEOUT = 30.0
+# IRSA's spherex.plane spatial query takes ~70-85 s per page (measured
+# 2026-11-17), so shorter budgets turn every discovery into a fallback.
+TAP_QUERY_TIMEOUT = 120.0
 TAP_QUERY_RETRIES = 1
 # Wall-clock budget of one TAP attempt, all result pages included. Shown to
 # the user as the attempt's progress budget.
-TAP_ATTEMPT_DEADLINE_SECONDS = 45.0
+TAP_ATTEMPT_DEADLINE_SECONDS = 150.0
 # A region whose TAP discovery failed and was served by a fallback reuses that
 # fallback result for this long instead of retrying TAP and its fallbacks.
 FALLBACK_REUSE_SECONDS = 600.0
