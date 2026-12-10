@@ -53,6 +53,7 @@ from app.services.fits import (
     load_derived_cutout,
     save_derived_cutout,
 )
+from app.services.regrid import GRID_ID, regrid_to_region
 from app.services.rendering import compute_cutout_percentiles
 from app.utils.tracing import request_id_var
 
@@ -437,6 +438,14 @@ class JobManager:
             if cutout is None:
                 job.derived_cache_complete = False
                 continue
+            if cutout.metadata.get("grid") == GRID_ID:
+                # Snapshots saved before the common grid describe native shapes.
+                h, w = cutout.image.shape
+                c_meta["shape"] = [int(h), int(w)]
+                c_meta["pixel_scale_arcsec"] = cutout.metadata["pixel_scale_arcsec"]
+                for frame in job.frames:
+                    if frame.get("detector") == det and frame.get("epoch") == epoch:
+                        frame["width"], frame["height"] = int(w), int(h)
             for p in ("image", "variance"):
                 job.percentiles[(det, epoch, p)] = compute_cutout_percentiles(
                     getattr(cutout, p), is_variance=(p == "variance")
@@ -895,7 +904,9 @@ class JobManager:
 
             loaded_cutouts: dict[tuple[int, ...], DerivedCutout] = {}
             for prod, epoch in selected_targets:
-                cutout = get_or_extract_derived(prod, ra, dec, epoch=epoch)
+                cutout = regrid_to_region(
+                    get_or_extract_derived(prod, ra, dec, epoch=epoch), ra, dec, size
+                )
                 det = cutout.detector
                 loaded_cutouts[(det, epoch)] = cutout
 
@@ -1061,6 +1072,9 @@ def resolve_cutout(
     cutout = load_derived_cutout(meta["uri"], detector, epoch)
     if cutout is None:
         return None
+    # The derived cache holds native arrays; show them on the job's grid again.
+    req = job.request
+    cutout = regrid_to_region(cutout, req.ra_deg, req.dec_deg, req.size_arcmin)
 
     with job_manager.lock:
         # Reconstruct mosaics on demand, retaining at most four large arrays per job.
