@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from app.services.rendering import (
@@ -135,3 +136,30 @@ def test_render_variance():
         mode="full",
     )
     assert png_bytes.startswith(PNG_SIGNATURE)
+
+
+@pytest.mark.parametrize("bit", [None, 21])
+@pytest.mark.parametrize("mode", ["full", "slice"])
+def test_render_flags_leaves_pixels_outside_the_frame_transparent(bit, mode):
+    # Outside the native frame the regridded wavelength map is NaN and flags are
+    # 0, which must not read as "no flags set" on real detector pixels.
+    flags = np.zeros((10, 10), dtype=np.int32)
+    flags[2, 2] = 1 << 21
+    wave = np.full((10, 10), 1.3, dtype=np.float32)
+    wave[6:, :] = np.nan
+
+    png = render_flags(
+        flags=flags,
+        wavelength=wave,
+        channel_wavelength=1.3,
+        half_window=0.05,
+        bit=bit,
+        mode=mode,
+    )
+
+    img = Image.open(io.BytesIO(png))
+    assert img.mode in ("LA", "RGBA")
+    pixels = np.asarray(img)
+    assert (pixels[6:, :, -1] == 0).all()
+    assert (pixels[:6, :, -1] > 0).all()
+    assert pixels[2, 2, 0] == 255  # the flagged pixel keeps its value

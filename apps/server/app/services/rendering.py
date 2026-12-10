@@ -97,6 +97,14 @@ def render_image_slice(
     return bio.getvalue()
 
 
+def _full_with_frame(gray: np.ndarray, in_frame: np.ndarray) -> Image.Image:
+    """Grayscale image, with pixels outside ``in_frame`` transparent if any."""
+    if in_frame.all():
+        return Image.fromarray(gray, "L")
+    alpha = np.where(in_frame, 255, 0).astype(np.uint8)
+    return Image.fromarray(np.dstack([gray, alpha]), "LA")
+
+
 def render_flags(
     flags: np.ndarray,
     wavelength: np.ndarray,
@@ -105,19 +113,27 @@ def render_flags(
     bit: int | None = None,
     mode: str = "full",
 ) -> bytes:
-    """Render flags array: specific bitmask or bit-count grayscale/RGBA."""
+    """Render flags array: specific bitmask or bit-count grayscale/RGBA.
+
+    Pixels outside the detector frame (NaN wavelength, as on the regridded
+    common grid) are transparent: their flags are 0 only because there is no
+    data, not because the detector reported none. Inside the frame the
+    wavelength map is always finite, so bad pixels keep their flags visible.
+    """
     h, w = flags.shape
     in_window = np.abs(wavelength - channel_wavelength) <= half_window
+    in_frame = np.isfinite(wavelength)
 
     if bit is not None:
         mask = (flags & (1 << bit)) != 0
         if mode == "full":
             gray = np.where(mask, 255, 0).astype(np.uint8)
-            img = Image.fromarray(gray, "L")
+            img = _full_with_frame(gray, in_frame)
         else:
             rgba = np.zeros((h, w, 4), dtype=np.uint8)
             rgba[..., :3] = np.where(mask[..., None], 255, 60)
             rgba[..., 3] = np.where(mask, 255, np.where(in_window, 235, 45))
+            rgba[..., 3] = np.where(in_frame, rgba[..., 3], 0)
             img = Image.fromarray(rgba, "RGBA")
     else:
         counts = np.bitwise_count(flags)
@@ -128,13 +144,14 @@ def render_flags(
             gray = np.zeros_like(counts, dtype=np.uint8)
 
         if mode == "full":
-            img = Image.fromarray(gray, "L")
+            img = _full_with_frame(gray, in_frame)
         else:
             rgba = np.zeros((h, w, 4), dtype=np.uint8)
             rgba[..., 0] = gray
             rgba[..., 1] = gray
             rgba[..., 2] = gray
             rgba[..., 3] = np.where(in_window, 235, 45)
+            rgba[..., 3] = np.where(in_frame, rgba[..., 3], 0)
             img = Image.fromarray(rgba, "RGBA")
 
     bio = io.BytesIO()
