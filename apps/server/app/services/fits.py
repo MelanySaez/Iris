@@ -21,6 +21,8 @@ from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_scales
 
 from app.core.config import (
+    CUTOUT_OVERSIZE,
+    MAX_REGION_SIZE_ARCMIN,
     CUTOUT_CACHE_DIR,
     CUTOUT_CONNECT_TIMEOUT,
     CUTOUT_DOWNLOAD_RETRIES,
@@ -313,7 +315,9 @@ def get_or_extract_derived(
     if product.get("source") == "s3":
         from app.services.spherex_provider import download_s3_cutout
 
-        fits_file = download_s3_cutout(product, ra_deg, dec_deg, product["size_arcmin"])
+        # The S3 reader accepts at most MAX_REGION_SIZE_ARCMIN.
+        size = min(product["size_arcmin"] * CUTOUT_OVERSIZE, MAX_REGION_SIZE_ARCMIN)
+        fits_file = download_s3_cutout(product, ra_deg, dec_deg, size)
     else:
         fits_file = download_cutout(uri)
     arrays, metadata = extract_cutout_fits(fits_file, ra_deg, dec_deg)

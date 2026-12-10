@@ -207,3 +207,42 @@ def test_cutout_reloaded_from_the_derived_cache_uses_the_same_grid(
     assert cutout is not None
     assert cutout.image.shape == (SIDE, SIDE)
     assert cutout.metadata["grid"] == GRID_ID
+
+
+def test_oversized_cutout_fills_the_whole_grid_at_any_rotation():
+    from app.core.config import CUTOUT_OVERSIZE
+
+    side = math.ceil(SIZE * CUTOUT_OVERSIZE * 60 / 6.15)
+    for rotation in (0.0, 23.0, 45.0, 71.0):
+        cutout = regrid_to_region(native_cutout((side, side), rotation), RA, DEC, SIZE)
+        assert np.isfinite(cutout.image).all(), rotation
+
+
+def test_s3_cutouts_are_downloaded_large_enough_for_any_rotation(monkeypatch, tmp_path):
+    from app.core.config import CUTOUT_OVERSIZE
+    from app.services import spherex_provider
+
+    monkeypatch.setattr(fits_service, "DERIVED_CACHE_DIR", tmp_path)
+    sizes = []
+
+    def download(product, ra, dec, size):
+        sizes.append(size)
+        return tmp_path / "unused.fits"
+
+    native = native_cutout((10, 10), 0.0)
+    monkeypatch.setattr(spherex_provider, "download_s3_cutout", download)
+    monkeypatch.setattr(
+        fits_service,
+        "extract_cutout_fits",
+        lambda path, ra, dec: (
+            {
+                n: getattr(native, n)
+                for n in ("image", "variance", "flags", "wavelength", "bandwidth")
+            },
+            dict(native.metadata),
+        ),
+    )
+    for size in (10, 150):
+        product = {"uri": f"s3-cutout:{size}", "source": "s3", "size_arcmin": size}
+        fits_service.get_or_extract_derived(product, RA, DEC)
+    assert sizes == [pytest.approx(10 * CUTOUT_OVERSIZE), 180]

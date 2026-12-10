@@ -20,6 +20,7 @@ from astropy.table import Table
 from astropy.time import Time
 
 from app.core.config import (
+    CUTOUT_OVERSIZE,
     DISCOVERY_CACHE_DIR,
     DISCOVERY_TTL_SECONDS,
     FALLBACK_REUSE_SECONDS,
@@ -60,7 +61,7 @@ def _notify_discovery_attempt(
 
 def discovery_cache_key(ra_deg: float, dec_deg: float, size_arcmin: float) -> str:
     """Generate deterministic SHA-1 cache key for discovery results."""
-    token = f"area-v2:{ra_deg:.5f}:{dec_deg:.5f}:{size_arcmin:.3f}"
+    token = f"area-v3:{ra_deg:.5f}:{dec_deg:.5f}:{size_arcmin:.3f}"
     return hashlib.sha1(token.encode("utf-8")).hexdigest()
 
 
@@ -181,7 +182,7 @@ def query_irsa_tap(
     on_attempt: DiscoveryAttemptObserver | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Execute TAP sync ADQL query, reporting each attempt. Never raises 500."""
-    size_deg = size_arcmin / 60.0
+    size_deg = size_arcmin * CUTOUT_OVERSIZE / 60.0
     uri_template = (
         "'https://irsa.ipac.caltech.edu/' || a.uri || "
         f"'?center={ra_deg:.6f},{dec_deg:.6f}d&size={size_deg:.4f}' AS uri"
