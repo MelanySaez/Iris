@@ -6,6 +6,7 @@ import { CubeFallbackNotice, isCubeFallback, sourceLabel, UploadNotice } from '.
 import { StageProgress, StageStatusChip } from './StageProgress';
 import { PanelToggle, useCollapsiblePanels } from './PanelToggle';
 import { channelCutoutLoaded, cutoutsForChannel, plateJobRequest, uploadChannelUnavailable } from './plateChannels';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import { ChevronDownIcon } from '../SkyIcons';
 import {
   BLANK_CHANNELS,
@@ -88,6 +89,8 @@ export function PlateWorkspace({
   // Product loading state (when adding variance or flags)
   const [loadingProduct, setLoadingProduct] = useState<ProductType | null>(null);
   const [switchingChannel, setSwitchingChannel] = useState(false);
+  // One follow-up job at a time: each replaces the plate's job in Records.
+  const jobRequest = useSingleFlight();
   const [channelError, setChannelError] = useState<string | null>(null);
   const [loadingEpochs, setLoadingEpochs] = useState(false);
   // Re-requests keep the job's mode, so loading a channel never drops its epochs.
@@ -262,7 +265,7 @@ export function PlateWorkspace({
   // Channel switching
   const handleSelectChannel = useCallback(
     async (targetChannel: number) => {
-      if (!isChannelAvailable(targetChannel)) return;
+      if (!isChannelAvailable(targetChannel) || jobRequest.isBusy()) return;
       const previousChannel = selectedChannel;
       setSelectedChannel(targetChannel);
       setChannelError(null);
@@ -285,8 +288,10 @@ export function PlateWorkspace({
       // Detector not yet loaded: create job with new channel
       try {
         setSwitchingChannel(true);
-        await onRequestNewJob(
-          plateJobRequest(job, { channels: [targetChannel], products: job.products, mode: jobMode }),
+        await jobRequest.run(() =>
+          onRequestNewJob(
+            plateJobRequest(job, { channels: [targetChannel], products: job.products, mode: jobMode }),
+          ),
         );
       } catch (err) {
         const msg = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
@@ -296,15 +301,18 @@ export function PlateWorkspace({
         setSwitchingChannel(false);
       }
     },
-    [job, jobMode, onRequestNewJob, selectedChannel],
+    [job, jobMode, jobRequest, onRequestNewJob, selectedChannel],
   );
 
   // Same region and channel, with one approximate frame per epoch.
   const handleLoadEpochs = async () => {
+    if (jobRequest.isBusy()) return;
     try {
       setLoadingEpochs(true);
-      await onRequestNewJob(
-        plateJobRequest(job, { channels: [selectedChannel], products: job.products, mode: 'history' }),
+      await jobRequest.run(() =>
+        onRequestNewJob(
+          plateJobRequest(job, { channels: [selectedChannel], products: job.products, mode: 'history' }),
+        ),
       );
     } catch (err) {
       const msg = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
@@ -331,14 +339,17 @@ export function PlateWorkspace({
 
   // Optional product loader
   const handleLoadProduct = async (product: ProductType) => {
+    if (jobRequest.isBusy()) return;
     try {
       setLoadingProduct(product);
-      await onRequestNewJob(
-        plateJobRequest(job, {
-          channels: [selectedChannel],
-          products: Array.from(new Set([...job.products, product])),
-          mode: jobMode,
-        }),
+      await jobRequest.run(() =>
+        onRequestNewJob(
+          plateJobRequest(job, {
+            channels: [selectedChannel],
+            products: Array.from(new Set([...job.products, product])),
+            mode: jobMode,
+          }),
+        ),
       );
       setActiveProduct(product);
     } catch (err) {
@@ -691,7 +702,7 @@ export function PlateWorkspace({
                 <button
                   type="button"
                   className="product-tab tab-action"
-                  disabled={loadingProduct === 'variance'}
+                  disabled={loadingProduct === 'variance' || jobRequest.busy}
                   onClick={() => void handleLoadProduct('variance')}
                 >
                   {loadingProduct === 'variance' ? 'Loading…' : '+ Load Variance'}
@@ -711,7 +722,7 @@ export function PlateWorkspace({
                 <button
                   type="button"
                   className="product-tab tab-action"
-                  disabled={loadingProduct === 'flags'}
+                  disabled={loadingProduct === 'flags' || jobRequest.busy}
                   onClick={() => void handleLoadProduct('flags')}
                 >
                   {loadingProduct === 'flags' ? 'Loading…' : '+ Load Flags'}
@@ -1022,7 +1033,7 @@ export function PlateWorkspace({
                   type="button"
                   role="option"
                   aria-selected={isSelected}
-                  disabled={isBlank}
+                  disabled={isBlank || jobRequest.busy}
                   className={`channel-rail-item ${isSelected ? 'selected' : ''} ${
                     isBlank ? 'blank' : ''
                   }`}
