@@ -120,8 +120,9 @@ class SelectionRecorder:
             return
         # Cache hit on a finished job: it will not run again, so store its
         # outcome when the row lacks it, i.e. the row was just created (it had
-        # been deleted), was just moved onto this job by a replacement, or its outcome write was lost and it is still stuck in
-        # an intermediate status. Rows that hold an outcome are left untouched.
+        # been deleted), was just moved onto this job by a replacement, or its
+        # outcome write was lost and it is still stuck in an intermediate
+        # status. Rows that hold an outcome are left untouched.
         if result.inserted or result.stored_status not in TERMINAL_STATUSES:
             self.on_finished(job)
 
