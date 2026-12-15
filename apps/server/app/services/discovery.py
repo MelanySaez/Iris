@@ -195,8 +195,7 @@ SELECT TOP {TAP_PAGE_SIZE}
     a.uri AS source_uri
 FROM spherex.artifact a
 JOIN spherex.plane p ON a.planeid = p.planeid
-WHERE 1 = INTERSECTS(BOX('ICRS', {ra_deg:.6f}, {dec_deg:.6f},
-    {size_deg:.6f}, {size_deg:.6f}), p.poly)
+WHERE 1 = CONTAINS(POINT('ICRS', {ra_deg:.6f}, {dec_deg:.6f}), p.poly)
 {{cursor}}
 ORDER BY a.uri
 """
