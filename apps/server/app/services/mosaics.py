@@ -240,7 +240,7 @@ def sample_epochs(groups: list[list[dict]], limit: int = MAX_EPOCHS) -> list[lis
     return [ordered[i] for i in selected]
 
 
-def _target_wcs(ra: float, dec: float, size: float) -> tuple[WCS, int]:
+def target_wcs(ra: float, dec: float, size: float) -> tuple[WCS, int]:
     if not (
         math.isfinite(ra)
         and math.isfinite(dec)
@@ -272,7 +272,7 @@ def build_mosaic(
     1/sum(1/V) for independent contributors; cross-output-pixel covariance caused
     by repeated native samples is not modeled. No zodiacal model is subtracted.
     """
-    target, side = _target_wcs(ra_deg, dec_deg, size_arcmin)
+    target, side = target_wcs(ra_deg, dec_deg, size_arcmin)
     if not cutouts or any(not isinstance(c, _VerifiedCutout) for c in cutouts):
         raise CalibrationUnavailableError("Mosaics require verified CWAVE/CBAND inputs")
     detector = channel // 17 + 1
