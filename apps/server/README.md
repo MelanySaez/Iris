@@ -54,6 +54,8 @@ uv run pytest -q   # in apps/server
 
 `POST /api/jobs` accepts an optional `view` describing how the Sky map showed the region: `{"mode": "single"}` or `{"mode": "rgb", "rgb": [r, g, b]}` (channels 0..101; `rgb` is required for `rgb` and rejected for `single`). It is display metadata: it does not change the job id or the channels the job processes. The saved selection stores the latest view it was sent as `view_mode` and `rgb_channels` (migration `0004`); a request without `view` keeps the recorded one, and selections saved before `0004` have both as `null`.
 
+`POST /api/jobs` also accepts an optional `replaces_job_id`: the job whose saved selection this request takes over. Plate sends it on a channel switch, an epoch-history load or an extra product, so the region keeps one record instead of one per switch. The owner's row for that job moves onto the new job (same record id, name kept, one more hit, outcome reset); if the owner already has a row for the new job, that row is kept and the replaced one is deleted, passing on its name. An unknown id, or one belonging to another browser, is ignored. Like `name`, it never changes the job id.
+
 ### Selection names
 
 ### Cookie consent and record owners

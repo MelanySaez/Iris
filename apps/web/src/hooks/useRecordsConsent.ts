@@ -17,8 +17,10 @@ export interface RecordsConsent {
    * Call right before sending a job; call the returned function with its id
    * once the backend answers. A job sent while records were off is recovered:
    * at acceptance, or at once if the visitor accepted while it was in flight.
+   * ``replaces`` is the job a Plate switch supersedes: a pending one is
+   * swapped for the new job, keeping its name, so one selection is recovered.
    */
-  beginJob: (name?: string) => (jobId: string) => void;
+  beginJob: (name?: string, replaces?: string) => (jobId: string) => void;
 }
 
 /**
@@ -82,7 +84,13 @@ export function useRecordsConsent(initial: ConsentLevel | null = readConsent()):
   const pendingNames = useRef<Record<string, string>>(restored.names);
   const persist = () => savePending({ ids: pending.current, names: pendingNames.current });
 
-  const remember = (jobId: string, name?: string) => {
+  const remember = (jobId: string, name?: string, replaces?: string) => {
+    if (replaces && replaces !== jobId && pending.current.includes(replaces)) {
+      const carried = pendingNames.current[replaces];
+      pending.current = pending.current.filter((id) => id !== replaces);
+      delete pendingNames.current[replaces];
+      if (carried && !name && !pendingNames.current[jobId]) pendingNames.current[jobId] = carried;
+    }
     if (name) pendingNames.current[jobId] = name;
     if (!pending.current.includes(jobId)) {
       pending.current = [...pending.current, jobId].slice(-MAX_CLAIMED_JOBS);
@@ -93,13 +101,13 @@ export function useRecordsConsent(initial: ConsentLevel | null = readConsent()):
     persist();
   };
 
-  const beginJob = useCallback((name?: string) => {
+  const beginJob = useCallback((name?: string, replaces?: string) => {
     // With records on when the request leaves, the backend saves the job itself.
     const sentWithRecords = recordsEnabled(levelRef.current);
     return (jobId: string) => {
       if (sentWithRecords) return;
       if (!recordsEnabled(levelRef.current)) {
-        remember(jobId, name);
+        remember(jobId, name, replaces);
         return;
       }
       // The visitor accepted while this request was in flight: recover it now.

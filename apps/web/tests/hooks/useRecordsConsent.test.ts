@@ -41,6 +41,20 @@ describe('useRecordsConsent', () => {
     expect(claim).toHaveBeenCalledTimes(1);
   });
 
+  it('lets a Plate follow-up job take the place of the pending one it replaces', async () => {
+    vi.spyOn(api, 'setConsent').mockResolvedValue({ level: 'necessary', records_enabled: true });
+    const claim = vi.spyOn(api, 'claimSelections').mockResolvedValue({ claimed: 1 });
+    const { result } = renderHook(() => useRecordsConsent(null));
+
+    act(() => {
+      result.current.beginJob('Orion')('job-a');
+      result.current.beginJob(undefined, 'job-a')('job-b');
+    });
+    await act(() => result.current.choose('necessary'));
+
+    expect(claim).toHaveBeenCalledWith(['job-b'], { 'job-b': 'Orion' });
+  });
+
   it('saves and recovers nothing when cookies are refused', async () => {
     vi.spyOn(api, 'setConsent').mockResolvedValue({ level: 'none', records_enabled: false });
     const claim = vi.spyOn(api, 'claimSelections');

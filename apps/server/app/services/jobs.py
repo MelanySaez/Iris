@@ -319,8 +319,11 @@ class JobManager:
         Observers hear about the submission before a new job is scheduled, so
         no lifecycle event can reach them ahead of ``on_submitted``.
         """
-        # Jobs are shared across owners; only the submission observer sees a name.
-        job, is_new = self._submit(req.model_copy(update={"name": None}))
+        # Jobs are shared across owners; only the submission observer sees the
+        # owner-specific fields (name, replaced job).
+        job, is_new = self._submit(
+            req.model_copy(update={"name": None, "replaces_job_id": None})
+        )
         self._notify("on_submitted", job, is_new, req, owner)
         if is_new:
             self.pool.submit(self._run_job, job)

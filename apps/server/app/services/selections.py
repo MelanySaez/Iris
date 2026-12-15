@@ -107,14 +107,20 @@ class SelectionRecorder:
             # The browser did not accept cookies: nothing is saved for it.
             return
         # The submitted request carries the latest view; job.request may be an older one.
+        submitted = request or job.request
         result = self.store.record_submission(
-            owner, job.id, request or job.request, job.status, new_attempt=is_new
+            owner,
+            job.id,
+            submitted,
+            job.status,
+            new_attempt=is_new,
+            replaces=submitted.replaces_job_id,
         )
         if is_new or job.status not in TERMINAL_STATUSES:
             return
         # Cache hit on a finished job: it will not run again, so store its
         # outcome when the row lacks it, i.e. the row was just created (it had
-        # been deleted) or its outcome write was lost and it is still stuck in
+        # been deleted), was just moved onto this job by a replacement, or its outcome write was lost and it is still stuck in
         # an intermediate status. Rows that hold an outcome are left untouched.
         if result.inserted or result.stored_status not in TERMINAL_STATUSES:
             self.on_finished(job)

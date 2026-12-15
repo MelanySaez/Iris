@@ -5,7 +5,7 @@ import { EpochTimeline, ProviderTrace } from './EpochTimeline';
 import { CubeFallbackNotice, isCubeFallback, sourceLabel, UploadNotice } from './SourceNotice';
 import { StageProgress, StageStatusChip } from './StageProgress';
 import { PanelToggle, useCollapsiblePanels } from './PanelToggle';
-import { channelCutoutLoaded, cutoutsForChannel, uploadChannelUnavailable } from './plateChannels';
+import { channelCutoutLoaded, cutoutsForChannel, plateJobRequest, uploadChannelUnavailable } from './plateChannels';
 import { ChevronDownIcon } from '../SkyIcons';
 import {
   BLANK_CHANNELS,
@@ -285,14 +285,9 @@ export function PlateWorkspace({
       // Detector not yet loaded: create job with new channel
       try {
         setSwitchingChannel(true);
-        await onRequestNewJob({
-          ra_deg: job.region.ra_deg,
-          dec_deg: job.region.dec_deg,
-          size_arcmin: job.region.size_arcmin,
-          channels: [targetChannel],
-          products: job.products,
-          mode: jobMode,
-        });
+        await onRequestNewJob(
+          plateJobRequest(job, { channels: [targetChannel], products: job.products, mode: jobMode }),
+        );
       } catch (err) {
         const msg = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
         setSelectedChannel(previousChannel);
@@ -308,14 +303,9 @@ export function PlateWorkspace({
   const handleLoadEpochs = async () => {
     try {
       setLoadingEpochs(true);
-      await onRequestNewJob({
-        ra_deg: job.region.ra_deg,
-        dec_deg: job.region.dec_deg,
-        size_arcmin: job.region.size_arcmin,
-        channels: [selectedChannel],
-        products: job.products,
-        mode: 'history',
-      });
+      await onRequestNewJob(
+        plateJobRequest(job, { channels: [selectedChannel], products: job.products, mode: 'history' }),
+      );
     } catch (err) {
       const msg = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
       setChannelError(msg || 'The epoch history could not be loaded.');
@@ -343,14 +333,13 @@ export function PlateWorkspace({
   const handleLoadProduct = async (product: ProductType) => {
     try {
       setLoadingProduct(product);
-      await onRequestNewJob({
-        ra_deg: job.region.ra_deg,
-        dec_deg: job.region.dec_deg,
-        size_arcmin: job.region.size_arcmin,
-        channels: [selectedChannel],
-        products: Array.from(new Set([...job.products, product])),
-        mode: jobMode,
-      });
+      await onRequestNewJob(
+        plateJobRequest(job, {
+          channels: [selectedChannel],
+          products: Array.from(new Set([...job.products, product])),
+          mode: jobMode,
+        }),
+      );
       setActiveProduct(product);
     } catch (err) {
       console.error(`Failed to load product ${product}:`, err);
