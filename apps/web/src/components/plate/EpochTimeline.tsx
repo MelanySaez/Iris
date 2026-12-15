@@ -13,13 +13,21 @@ interface EpochTimelineProps {
   onPlaybackStart: () => void;
   reason?: string | null;
   paused?: boolean;
+  /** Re-request this region with its epoch history; offered while one epoch is loaded. */
+  onLoadEpochs?: () => void;
+  loadingEpochs?: boolean;
 }
 
-/** Playback is restricted to verified calibrated epochs; manual inspection is not. */
-export function EpochTimeline({ jobId, channel, frames, ready, epoch, onSelect, onPlaybackStart, reason, paused = false }: EpochTimelineProps) {
+/**
+ * Playback prefers verified calibrated epochs. Without two of them, approximate
+ * (WCS-WAVE) epochs may play, clearly labelled; only calibrated epochs export a GIF.
+ */
+export function EpochTimeline({ jobId, channel, frames, ready, epoch, onSelect, onPlaybackStart, reason, paused = false, onLoadEpochs, loadingEpochs = false }: EpochTimelineProps) {
   const epochs = [...new Map(frames.filter(f => f.channel === channel).map(f => [f.epoch, f])).values()]
     .sort((a, b) => a.date_iso.localeCompare(b.date_iso) || a.epoch - b.epoch).slice(0, 12);
-  const calibrated = epochs.filter(f => f.calibrated === true);
+  const verified = epochs.filter(f => f.calibrated === true);
+  const isCalibratedPlayback = verified.length >= 2;
+  const calibrated = isCalibratedPlayback ? verified : epochs.filter(f => f.source !== 'cube');
   const canAnimate = ready && calibrated.length >= 2 && calibrated.every(f => f.product === 'image');
   const [playing, setPlaying] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -79,12 +87,17 @@ export function EpochTimeline({ jobId, channel, frames, ready, epoch, onSelect, 
         </button>
         <button type="button" className="btn-epoch-toggle" aria-label="Next epoch"
           disabled={epochs.length < 2} onClick={() => step(1)}>Next</button>
-        {canAnimate && <a className="btn-epoch-toggle" download href={`/api/jobs/${encodeURIComponent(jobId)}/animation.gif?channel_id=${channel}`}>Download GIF</a>}
+        {onLoadEpochs && epochs.length < 2 && <button type="button" className="btn-epoch-toggle"
+          disabled={!ready || loadingEpochs} onClick={onLoadEpochs}>
+          {loadingEpochs ? 'Loading epochs…' : 'Load epochs'}
+        </button>}
+        {canAnimate && isCalibratedPlayback && <a className="btn-epoch-toggle" download href={`/api/jobs/${encodeURIComponent(jobId)}/animation.gif?channel_id=${channel}`}>Download GIF</a>}
       </div>
     </div>
     <p className="epoch-single-note" role="status">
-      {canAnimate ? `${calibrated.length} calibrated epochs · shared display stretch · GIF is a display derivative.`
-        : reason || 'At least two verified calibrated epochs are needed for playback and GIF export.'}
+      {!canAnimate ? reason || 'At least two epochs are needed for playback; GIF export needs two verified calibrated epochs.'
+        : isCalibratedPlayback ? `${calibrated.length} calibrated epochs · shared display stretch · GIF is a display derivative.`
+        : `${calibrated.length} approximate epochs · WCS-WAVE, not calibrated · shared display stretch · visual comparison only, no GIF export.`}
       {reducedMotion && ' Reduced motion is enabled; use Previous and Next to compare.'}
     </p>
   </div>;

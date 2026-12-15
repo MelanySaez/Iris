@@ -49,13 +49,43 @@ describe('EpochTimeline', () => {
     view.unmount(); expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('keeps approximate frames viewable without offering a calibrated animation', () => {
+  it('plays approximate epochs labelled as uncalibrated, without a GIF export', () => {
+    vi.useFakeTimers();
+    let selected = 2;
     render(<EpochTimeline jobId="j" channel={44} frames={frames().map(f => ({ ...f, calibrated: false }))}
-      ready epoch={2} onSelect={() => {}} onPlaybackStart={() => {}} reason="Calibration unavailable" />);
+      ready epoch={2} onSelect={(e) => { selected = e; }} onPlaybackStart={() => {}} reason="Calibration unavailable" />);
     expect(screen.queryByRole('link', { name: 'Download GIF' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Play epochs' }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('Calibration unavailable')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Next epoch' }).hasAttribute('disabled')).toBe(false);
+    const play = screen.getByRole('button', { name: 'Play epochs' });
+    expect(play.hasAttribute('disabled')).toBe(false);
+    expect(screen.getByText(/3 approximate epochs · WCS-WAVE, not calibrated/)).toBeTruthy();
+    fireEvent.click(play);
+    act(() => vi.advanceTimersByTime(500));
+    expect(selected).toBe(5);
+  });
+
+  it('offers to load the epoch history when only one epoch is loaded', () => {
+    const onLoadEpochs = vi.fn();
+    render(<EpochTimeline jobId="j" channel={44} frames={frames().slice(0, 1).map(f => ({ ...f, calibrated: false }))}
+      ready epoch={2} onSelect={() => {}} onPlaybackStart={() => {}} onLoadEpochs={onLoadEpochs} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load epochs' }));
+    expect(onLoadEpochs).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the epoch loader once several epochs are loaded or when none is offered', () => {
+    const view = render(<EpochTimeline jobId="j" channel={44} frames={frames()} ready epoch={2}
+      onSelect={() => {}} onPlaybackStart={() => {}} onLoadEpochs={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Load epochs' })).toBeNull();
+    view.rerender(<EpochTimeline jobId="j" channel={44} frames={frames().slice(0, 1)} ready epoch={2}
+      onSelect={() => {}} onPlaybackStart={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Load epochs' })).toBeNull();
+  });
+
+  it('plays only calibrated epochs when calibrated and approximate frames are mixed', () => {
+    const mixed = frames().map(f => ({ ...f, calibrated: f.epoch !== 5 }));
+    render(<EpochTimeline jobId="j" channel={44} frames={mixed} ready epoch={2}
+      onSelect={() => {}} onPlaybackStart={() => {}} />);
+    expect(screen.getByText(/2 calibrated epochs/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Download GIF' })).toBeTruthy();
   });
 
   it('presents a cube frame as one combined image with no epochs to play', () => {

@@ -89,6 +89,9 @@ export function PlateWorkspace({
   const [loadingProduct, setLoadingProduct] = useState<ProductType | null>(null);
   const [switchingChannel, setSwitchingChannel] = useState(false);
   const [channelError, setChannelError] = useState<string | null>(null);
+  const [loadingEpochs, setLoadingEpochs] = useState(false);
+  // Re-requests keep the job's mode, so loading a channel never drops its epochs.
+  const jobMode = job.request?.mode ?? 'latest';
 
   // Authoritative DR1 channel catalog (from /api/channels)
   const [channelsResponse, setChannelsResponse] = useState<ChannelsResponse | null>(null);
@@ -288,7 +291,7 @@ export function PlateWorkspace({
           size_arcmin: job.region.size_arcmin,
           channels: [targetChannel],
           products: job.products,
-          mode: 'latest',
+          mode: jobMode,
         });
       } catch (err) {
         const msg = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
@@ -298,8 +301,30 @@ export function PlateWorkspace({
         setSwitchingChannel(false);
       }
     },
-    [job, onRequestNewJob, selectedChannel],
+    [job, jobMode, onRequestNewJob, selectedChannel],
   );
+
+  // Same region and channel, with one approximate frame per epoch.
+  const handleLoadEpochs = async () => {
+    try {
+      setLoadingEpochs(true);
+      await onRequestNewJob({
+        ra_deg: job.region.ra_deg,
+        dec_deg: job.region.dec_deg,
+        size_arcmin: job.region.size_arcmin,
+        channels: [selectedChannel],
+        products: job.products,
+        mode: 'history',
+      });
+    } catch (err) {
+      const msg = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+      setChannelError(msg || 'The epoch history could not be loaded.');
+    } finally {
+      setLoadingEpochs(false);
+    }
+  };
+  const canLoadEpochs = jobMode !== 'history' && !cubeFallback && !job.upload
+    && job.region.size_arcmin <= 60;
 
   // Keyboard navigation for channels
   const handleRailKeyDown = (e: React.KeyboardEvent) => {
@@ -324,7 +349,7 @@ export function PlateWorkspace({
         size_arcmin: job.region.size_arcmin,
         channels: [selectedChannel],
         products: Array.from(new Set([...job.products, product])),
-        mode: 'latest',
+        mode: jobMode,
       });
       setActiveProduct(product);
     } catch (err) {
@@ -940,7 +965,9 @@ export function PlateWorkspace({
           <div className="stage-epoch-strip" data-tour="plate-epochs">
             <EpochTimeline jobId={job.id} channel={selectedChannel} frames={timelineFrames}
               ready={job.status === 'ready'} epoch={currentEpoch} onSelect={setEpochA}
-              onPlaybackStart={() => setIsSplit(false)} reason={job.animation_reason} paused={isSplit} />
+              onPlaybackStart={() => setIsSplit(false)} reason={job.animation_reason} paused={isSplit}
+              onLoadEpochs={canLoadEpochs ? () => { void handleLoadEpochs(); } : undefined}
+              loadingEpochs={loadingEpochs} />
             {availableEpochs.length >= 2 && <button type="button"
               className={`btn-epoch-toggle ${isSplit ? 'active' : ''}`} aria-pressed={isSplit}
               onClick={() => setIsSplit(s => !s)}>Split View</button>}

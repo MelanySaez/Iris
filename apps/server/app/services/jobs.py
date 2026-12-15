@@ -800,11 +800,9 @@ class JobManager:
                 self._run_cube_job(job, discovery)
                 return
 
-            if (
-                req.mode == "history"
-                or size > 60
-                or os.environ.get("SPHEREX_CALIBRATION_MANIFEST")
-            ):
+            # Without a calibration manifest, history serves approximate
+            # (WCS-WAVE) per-epoch cutouts instead of failing outright.
+            if size > 60 or os.environ.get("SPHEREX_CALIBRATION_MANIFEST"):
                 self._run_mosaic_job(job, discovery)
                 return
 
@@ -817,24 +815,33 @@ class JobManager:
             needed_dets = sorted(set((c // 17) + 1 for c in req.channels))
 
             # Select products per detector based on mode (latest vs history)
+            from app.services.mosaics import large_slew_id, sample_epochs
+
+            epochs_per_detector = max(
+                2, MAX_CUTOUT_DOWNLOADS_PER_JOB // max(1, len(needed_dets))
+            )
             selected_targets: list[tuple[dict[str, Any], int]] = []
             for det in needed_dets:
                 prods = prods_by_det.get(det, [])
                 if not prods:
                     continue
 
+                sorted_prods = sorted(prods, key=lambda x: x["date_mjd"])
                 if req.mode == "latest":
                     # Use the newest available remote product.
-                    sorted_prods = sorted(prods, key=lambda x: x["date_mjd"])
                     selected_targets.append((sorted_prods[-1], 0))
                 else:
-                    # History mode: up to 2 distinct epochs (first and last date)
-                    sorted_prods = sorted(prods, key=lambda x: x["date_mjd"])
-                    if len(sorted_prods) == 1:
-                        selected_targets.append((sorted_prods[0], 0))
-                    else:
-                        selected_targets.append((sorted_prods[0], 0))
-                        selected_targets.append((sorted_prods[-1], 1))
+                    # History mode: one approximate frame per large slew (epoch),
+                    # evenly spread over time, earliest exposure of each slew.
+                    groups: dict[str, list[dict[str, Any]]] = {}
+                    for p in sorted_prods:
+                        key = large_slew_id(p) or str(p.get("obs_id") or p["id"])
+                        groups.setdefault(key, []).append(p)
+                    chosen = sample_epochs(
+                        list(groups.values()), min(epochs_per_detector, 12)
+                    )
+                    for epoch, group in enumerate(chosen):
+                        selected_targets.append((group[0], epoch))
 
             if not selected_targets:
                 self._fail(
@@ -901,13 +908,25 @@ class JobManager:
             job.events.append({"stage": job.stage, "at": time.time()})
             logger.info("job=%s stage=%s progress=%s", job.id, job.stage, job.progress)
 
-            # Precalculate percentiles per cutout
+            # Precalculate one display stretch per detector, shared by all its
+            # epochs, so brightness changes between epochs stay visible.
+            shared_stretch: dict[tuple[int, str], tuple[float, float]] = {}
+            for det in {d for d, _ in loaded_cutouts}:
+                det_cutouts = [c for (d, _), c in loaded_cutouts.items() if d == det]
+                shared_stretch[(det, "image")] = compute_cutout_percentiles(
+                    np.concatenate([c.image.ravel() for c in det_cutouts]),
+                    is_variance=False,
+                )
+                shared_stretch[(det, "variance")] = compute_cutout_percentiles(
+                    np.concatenate([c.variance.ravel() for c in det_cutouts]),
+                    is_variance=True,
+                )
             cutouts_meta_list: list[dict[str, Any]] = []
             for (det, epoch), cutout in loaded_cutouts.items():
-                p_lo, p_hi = compute_cutout_percentiles(cutout.image, is_variance=False)
-                job.percentiles[(det, epoch, "image")] = (p_lo, p_hi)
-                v_lo, v_hi = compute_cutout_percentiles(cutout.variance, is_variance=True)
-                job.percentiles[(det, epoch, "variance")] = (v_lo, v_hi)
+                job.percentiles[(det, epoch, "image")] = shared_stretch[(det, "image")]
+                job.percentiles[(det, epoch, "variance")] = shared_stretch[
+                    (det, "variance")
+                ]
 
                 w_finite = cutout.wavelength[np.isfinite(cutout.wavelength)]
                 b_finite = cutout.bandwidth[np.isfinite(cutout.bandwidth)]
@@ -956,9 +975,7 @@ class JobManager:
                 win_min, win_max = get_channel_window(c)
 
                 # For each epoch available for this detector
-                for epoch in (0, 1):
-                    if (det, epoch) not in loaded_cutouts:
-                        continue
+                for epoch in sorted(e for d, e in loaded_cutouts if d == det):
                     cutout = loaded_cutouts[(det, epoch)]
                     h, w = cutout.image.shape
 
@@ -976,6 +993,7 @@ class JobManager:
                                 "obs_id": cutout.obs_id,
                                 "date_iso": cutout.date_iso,
                                 "source": cutout.source,
+                                "calibrated": False,
                                 "width": int(w),
                                 "height": int(h),
                                 "url": f_url,

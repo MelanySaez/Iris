@@ -180,6 +180,102 @@ def test_history_without_verified_calibration_fails_honestly(monkeypatch):
     assert not job.to_snapshot()["calibrated"] and job.frames == []
 
 
+def test_history_without_calibration_serves_approximate_epochs(monkeypatch, tmp_path):
+    """Without a manifest, history keeps one approximate frame per large slew."""
+    monkeypatch.delenv("SPHEREX_CALIBRATION_MANIFEST", raising=False)
+    monkeypatch.setattr(jobs.job_manager.snapshots, "_directory", tmp_path)
+    monkeypatch.setattr(temporal_jobs, "download_product", lambda *a: None)
+    # Two exposures share large slew 0001; 0002 and 0003 are later visits.
+    observations = [
+        ("2025W18_2B_0001_1", 60796.0),
+        ("2025W18_2B_0001_2", 60796.1),
+        ("2025W18_2B_0002_1", 60980.0),
+        ("2025W18_2B_0003_1", 61160.0),
+    ]
+    products = [
+        {
+            "id": obs,
+            "obs_id": obs,
+            "uri": f"https://example.invalid/{obs}",
+            "detector": 1,
+            "date_mjd": mjd,
+            "date_iso": f"date-{obs}",
+            "source": "remote",
+        }
+        for obs, mjd in observations
+    ]
+
+    def extract(product, ra, dec, epoch):
+        level = 10.0 + 10 * epoch  # Brightness changes between visits.
+        image = np.full((8, 8), level)
+        image[0, 0] = 0.0
+        return DerivedCutout(
+            1, epoch, product["obs_id"], product["date_iso"], "remote",
+            product["uri"], image, np.ones_like(image),
+            np.zeros_like(image, dtype=np.int32), np.full_like(image, 0.9),
+            np.full_like(image, 0.02), {},
+        )
+
+    monkeypatch.setattr(jobs, "get_or_extract_derived", extract)
+    monkeypatch.setattr(
+        jobs,
+        "resolve_region",
+        lambda *a, **kw: {"coverage": "available", "products": products},
+    )
+    request = JobRequest(
+        ra_deg=10, dec_deg=10, size_arcmin=10, channels=[0], mode="history"
+    )
+    job = jobs.JobState(id="approximate-history-proof", request=request)
+    jobs.job_manager._run_job(job)
+
+    assert job.status == "ready", job.error
+    image_frames = [f for f in job.frames if f["product"] == "image"]
+    assert [f["epoch"] for f in image_frames] == [0, 1, 2]
+    assert [f["obs_id"] for f in image_frames] == [
+        "2025W18_2B_0001_1",
+        "2025W18_2B_0002_1",
+        "2025W18_2B_0003_1",
+    ]
+    assert all(f["calibrated"] is False for f in job.frames)
+    assert not job.to_snapshot()["calibrated"]
+    # One display stretch per detector, so brightness changes stay visible.
+    stretches = {job.percentiles[(1, epoch, "image")] for epoch in (0, 1, 2)}
+    assert len(stretches) == 1
+
+
+def test_latest_without_calibration_keeps_one_newest_frame(monkeypatch, tmp_path):
+    monkeypatch.delenv("SPHEREX_CALIBRATION_MANIFEST", raising=False)
+    monkeypatch.setattr(jobs.job_manager.snapshots, "_directory", tmp_path)
+    monkeypatch.setattr(temporal_jobs, "download_product", lambda *a: None)
+    products = [
+        {"id": o, "obs_id": o, "uri": o, "detector": 1, "date_mjd": m,
+         "date_iso": o, "source": "remote"}
+        for o, m in (("2025W18_2B_0001_1", 1.0), ("2025W18_2B_0002_1", 2.0))
+    ]
+
+    def extract(product, ra, dec, epoch):
+        image = np.ones((4, 4))
+        return DerivedCutout(
+            1, epoch, product["obs_id"], product["date_iso"], "remote",
+            product["uri"], image, image, np.zeros_like(image, dtype=np.int32),
+            image, image, {},
+        )
+
+    monkeypatch.setattr(jobs, "get_or_extract_derived", extract)
+    monkeypatch.setattr(
+        jobs, "resolve_region",
+        lambda *a, **kw: {"coverage": "available", "products": products},
+    )
+    request = JobRequest(ra_deg=10, dec_deg=10, size_arcmin=10, channels=[0])
+    job = jobs.JobState(id="latest-proof", request=request)
+    jobs.job_manager._run_job(job)
+    assert job.status == "ready", job.error
+    image_frames = [f for f in job.frames if f["product"] == "image"]
+    assert [(f["epoch"], f["obs_id"]) for f in image_frames] == [
+        (0, "2025W18_2B_0002_1")
+    ]
+
+
 def test_job_identity_includes_referenced_calibration_content(monkeypatch, tmp_path):
     calibration = tmp_path / "calibration.fits"
 
