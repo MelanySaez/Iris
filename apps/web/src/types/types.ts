@@ -109,6 +109,8 @@ export interface JobCreateRequest {
   mode?: JobMode;
   stretch?: StretchMode;
   view?: JobView;
+  /** Job whose selection record this request takes over (a Plate switch). */
+  replaces_job_id?: string;
 }
 
 export interface FlagBit {

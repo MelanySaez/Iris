@@ -477,7 +477,9 @@ class _FakeStore:
         self.stored_status = stored_status
         self.calls: list[tuple] = []
 
-    def record_submission(self, owner, job_id, req, status, *, new_attempt):
+    def record_submission(
+        self, owner, job_id, req, status, *, new_attempt, replaces=None
+    ):
         from app.repositories.selection import SubmissionResult
 
         self.calls.append(("submission", job_id, status, new_attempt))
@@ -1156,3 +1158,84 @@ def test_invalid_claim_name_is_rejected_without_creating_a_record(client):
         )
         assert response.status_code == 422
         assert client.get("/api/selections").json()["items"] == []
+
+
+# -- replacing a selection from Plate ---------------------------------------------
+
+
+@requires_db
+def test_replacing_job_updates_the_existing_selection_in_place(client):
+    """A channel switch in Plate keeps one record for the region, now on the new job."""
+    first = client.post(
+        "/api/jobs", json={**region(25.5), "channels": [44], "name": "Orion"}
+    ).json()
+    saved = find_by_job(client, first["id"])
+    wait_for_outcome(client, saved["id"])
+
+    second = client.post(
+        "/api/jobs",
+        json={**region(25.5), "channels": [45], "replaces_job_id": first["id"]},
+    ).json()
+
+    items = client.get("/api/selections").json()["items"]
+    assert len(items) == 1
+    row = items[0]
+    assert row["id"] == saved["id"]
+    assert row["job_id"] == second["id"] != first["id"]
+    assert row["channels"] == [45]
+    assert row["name"] == "Orion"
+    assert row["hits"] == 2
+    final = wait_for_outcome(client, saved["id"])
+    assert final["job_id"] == second["id"]
+
+
+@requires_db
+def test_replacing_into_a_job_the_owner_already_has_merges_the_records(client):
+    a = client.post("/api/jobs", json={**region(26.5), "channels": [44]}).json()
+    b = client.post(
+        "/api/jobs", json={**region(26.5), "channels": [45], "name": "Kept"}
+    ).json()
+    assert len(client.get("/api/selections").json()["items"]) == 2
+
+    client.post(
+        "/api/jobs",
+        json={**region(26.5), "channels": [44], "replaces_job_id": b["id"]},
+    )
+
+    items = client.get("/api/selections").json()["items"]
+    assert [item["job_id"] for item in items] == [a["id"]]
+    assert items[0]["name"] == "Kept"
+
+
+@requires_db
+def test_replacing_never_touches_another_owners_selection(client):
+    other = browser(OWNER_B)
+    theirs = other.post("/api/jobs", json={**region(27.5), "channels": [44]}).json()
+
+    mine = client.post(
+        "/api/jobs",
+        json={**region(27.5), "channels": [45], "replaces_job_id": theirs["id"]},
+    ).json()
+
+    assert [i["job_id"] for i in other.get("/api/selections").json()["items"]] == [
+        theirs["id"]
+    ]
+    assert [i["job_id"] for i in client.get("/api/selections").json()["items"]] == [
+        mine["id"]
+    ]
+
+
+@requires_db
+def test_job_without_replacement_still_adds_its_own_selection(client):
+    client.post("/api/jobs", json={**region(28.5), "channels": [44]})
+    client.post("/api/jobs", json={**region(28.5), "channels": [45]})
+    assert len(client.get("/api/selections").json()["items"]) == 2
+
+
+def test_replaces_job_id_is_not_part_of_the_job():
+    from app.schemas.jobs import JobRequest
+
+    plain = JobRequest(**region(29.5), channels=[44])
+    tagged = JobRequest(**region(29.5), channels=[44], replaces_job_id="a" * 20)
+    assert job_manager.compute_job_id(plain) == job_manager.compute_job_id(tagged)
+    assert "replaces_job_id" not in tagged.model_dump()

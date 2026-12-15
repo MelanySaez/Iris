@@ -46,6 +46,9 @@ class JobRequest(BaseModel):
     view: JobView | None = None
     # Owner-specific submission metadata, never serialized into shared job snapshots.
     name: str | None = Field(default=None, exclude=True)
+    # Owner-specific: the job whose selection record this one replaces (a
+    # channel, product or mode switch in Plate). Excluded from the job id.
+    replaces_job_id: str | None = Field(default=None, exclude=True, max_length=64)
 
     @field_validator("name")
     @classmethod

@@ -95,6 +95,7 @@ class SelectionRepository:
         status: str,
         *,
         new_attempt: bool,
+        replaces: str | None = None,
     ) -> SubmissionResult:
         """Insert the owner's selection or, when it already exists, count another hit.
 
@@ -102,11 +103,22 @@ class SelectionRepository:
         hit never touches them, so a late duplicate write cannot overwrite a
         recorded outcome. Reports whether the row was created and the status it
         holds, so callers can repair a row whose outcome write was lost.
+
+        ``replaces`` names the owner's job this submission supersedes (a channel,
+        product or mode switch in Plate): its row moves onto ``job_id`` instead
+        of a second row being added. When the owner already has a row for
+        ``job_id``, that row is kept and the replaced one is merged into it.
         """
         with self._sessions.begin() as session:
             region_id = self._region_id(
                 session, normalize_region(req.ra_deg, req.dec_deg, req.size_arcmin)
             )
+            if replaces is not None and replaces != job_id:
+                moved = self._replace(
+                    session, owner_id, replaces, job_id, region_id, req, status
+                )
+                if moved is not None:
+                    return moved
             stmt = insert(Selection).values(
                 owner_id=owner_id,
                 region_id=region_id,
@@ -139,6 +151,65 @@ class SelectionRepository:
             # PostgreSQL: xmax = 0 only for a freshly inserted row version.
             inserted, stored_status = session.execute(stmt).one()
             return SubmissionResult(inserted=bool(inserted), stored_status=stored_status)
+
+    def _replace(
+        self,
+        session: Session,
+        owner_id: uuid.UUID,
+        replaces: str,
+        job_id: str,
+        region_id: int,
+        req: JobRequest,
+        status: str,
+    ) -> SubmissionResult | None:
+        """Move the owner's ``replaces`` row onto ``job_id``.
+
+        Returns None when the owner has no such row (the caller then inserts as
+        usual) or when the owner already has a row for ``job_id``: the replaced
+        row is then deleted, its name carried over when the kept row has none,
+        and the caller's upsert counts the hit on the kept row.
+        """
+        old = session.execute(
+            select(Selection)
+            .where(Selection.owner_id == owner_id, Selection.job_id == replaces)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if old is None:
+            return None
+        kept = session.execute(
+            select(Selection)
+            .where(Selection.owner_id == owner_id, Selection.job_id == job_id)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if kept is not None:
+            if kept.name is None and old.name is not None:
+                kept.name = old.name
+            session.delete(old)
+            session.flush()
+            return None
+        values: dict[str, Any] = {
+            "region_id": region_id,
+            "job_id": job_id,
+            "channels": sorted(set(req.channels)),
+            "products": sorted(set(req.products)),
+            "mode": req.mode,
+            "stretch": req.stretch,
+            "job_status": status,
+            "manifest": None,
+            "hits": Selection.hits + 1,
+            "last_seen_at": func.now(),
+            **dict.fromkeys(OUTCOME_DETAIL_COLUMNS),
+        }
+        if req.name is not None:
+            values["name"] = req.name
+        if req.view is not None:
+            values.update(_view_columns(req))
+        session.execute(
+            update(Selection).where(Selection.id == old.id).values(**values)
+        )
+        # The row now describes this job for the first time, like a fresh insert:
+        # callers store a finished job's outcome on it.
+        return SubmissionResult(inserted=True, stored_status=status)
 
     def claim_submission(
         self, owner_id: uuid.UUID, job_id: str, req: JobRequest, status: str

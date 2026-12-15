@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobSnapshot } from '../../../src/types/types';
-import { channelCutoutLoaded, uploadChannelUnavailable } from '../../../src/components/plate/plateChannels';
+import { channelCutoutLoaded, plateJobRequest, uploadChannelUnavailable } from '../../../src/components/plate/plateChannels';
 
 const job = (cutouts: Array<{ detector: number; channel?: number | null }>, upload: JobSnapshot['upload'] = null) =>
   ({ cutouts, upload } as unknown as JobSnapshot);
@@ -27,5 +27,25 @@ describe('plate channel availability', () => {
       'mine.fits is a detector D3 image: channel 10 belongs to detector D1. Load a D1 file or select the region in Sky.',
     );
     expect(uploadChannelUnavailable(job([{ detector: 3 }]), 10)).toBeNull(); // not an upload
+  });
+});
+
+describe('plate follow-up job request', () => {
+  const current = {
+    id: 'job-current',
+    region: { ra_deg: 10, dec_deg: -5, size_arcmin: 12 },
+    products: ['image'],
+  } as unknown as JobSnapshot;
+
+  it('replaces the current job so Records keeps one selection for the region', () => {
+    expect(plateJobRequest(current, { channels: [45], products: ['image'], mode: 'latest' })).toEqual({
+      ra_deg: 10,
+      dec_deg: -5,
+      size_arcmin: 12,
+      channels: [45],
+      products: ['image'],
+      mode: 'latest',
+      replaces_job_id: 'job-current',
+    });
   });
 });
