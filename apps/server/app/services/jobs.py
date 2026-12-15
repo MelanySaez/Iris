@@ -270,8 +270,9 @@ class JobManager:
                     except OSError:
                         digest.update(b"missing-calibration")
                 calibration = digest.hexdigest()
+        # v3: cutouts oversized by CUTOUT_OVERSIZE; older jobs hold smaller ones.
         token = (
-            f"mosaic-v2:{calibration}:{req.ra_deg:.5f}:{req.dec_deg:.5f}:{req.size_arcmin:.3f}:"
+            f"mosaic-v3:{calibration}:{req.ra_deg:.5f}:{req.dec_deg:.5f}:{req.size_arcmin:.3f}:"
             f"{channels_str}:{products_str}:{req.mode}:{req.stretch}"
         )
         return hashlib.sha256(token.encode("utf-8")).hexdigest()[:20]

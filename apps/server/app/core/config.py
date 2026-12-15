@@ -144,6 +144,11 @@ TAP_ATTEMPT_DEADLINE_SECONDS = 150.0
 # A region whose TAP discovery failed and was served by a fallback reuses that
 # fallback result for this long instead of retrying TAP and its fallbacks.
 FALLBACK_REUSE_SECONDS = 600.0
+
+# Level 2 cutouts are cut square on each detector's own (rotated) grid. Only a
+# cutout sqrt(2) times the region size covers the region's north-up square at
+# any rotation, so every epoch fills the common display grid.
+CUTOUT_OVERSIZE = 2**0.5
 # Cube tiles read concurrently for one channel of a large region.
 CUBE_TILE_WORKERS = 4
 # Largest FITS a user can open in Plate (a DR1 All-Sky Cube tile is ~321 MB).

@@ -107,3 +107,27 @@ def test_only_provider_outages_attempt_s3(monkeypatch, tmp_path, warning, expect
     if expected:
         assert result["coverage_state"] == "unknown_not_indexed"
         assert result["provider_trace"][-1]["fallback"] is True
+
+
+def test_irsa_cutouts_are_requested_large_enough_for_any_rotation(monkeypatch):
+    # A square cut on a rotated detector grid covers the region's north-up
+    # square only when it is sqrt(2) times larger than the region.
+    queries = []
+
+    class Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def post(self, url, data, **kwargs):
+            queries.append(data["QUERY"])
+            return httpx.Response(
+                200, content=votable([]), request=httpx.Request("POST", url)
+            )
+
+    monkeypatch.setattr(discovery.httpx, "Client", lambda **kw: Client())
+    discovery.query_irsa_tap(10, 10, 30)
+    assert "&size=0.7071'" in queries[0]
+

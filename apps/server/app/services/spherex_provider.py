@@ -370,7 +370,8 @@ def query_index(ra_deg, dec_deg, size_arcmin, index_path=None):
             region_slices(hdu, ra_deg, dec_deg, size_arcmin)
         except (ValueError, KeyError, TypeError, StopIteration):
             continue
-        token = f"{product['s3_url']}:{ra_deg % 360:.8f}:{dec_deg:.8f}:{size_arcmin:.6f}"
+        # v2: cutouts are downloaded CUTOUT_OVERSIZE times the region size.
+        token = f"v2:{product['s3_url']}:{ra_deg % 360:.8f}:{dec_deg:.8f}:{size_arcmin:.6f}"
         cache_uri = "s3-cutout:" + hashlib.sha256(token.encode()).hexdigest()
         seen.add(product["s3_url"])
         products.append(

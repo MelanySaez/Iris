@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from app.services.rendering import (
@@ -26,6 +27,22 @@ def test_render_image_full():
     img = Image.open(io.BytesIO(png_bytes))
     assert img.mode == "L"
     assert img.size == (10, 10)
+
+
+def test_render_image_full_leaves_pixels_without_data_transparent():
+    # Grid pixels outside the native frame hold NaN: they are not sky at the
+    # stretch minimum and must not be painted as such.
+    data = np.linspace(0.0, 10.0, 100).reshape((10, 10)).astype(np.float32)
+    data[6:, :] = np.nan
+    png_bytes = render_image_full(data, lo=1.0, hi=9.0, stretch="asinh")
+
+    img = Image.open(io.BytesIO(png_bytes))
+    assert img.mode == "LA"
+    pixels = np.asarray(img)
+    assert (pixels[6:, :, 1] == 0).all()
+    assert (pixels[:6, :, 1] == 255).all()
+    gray = np.asarray(Image.open(io.BytesIO(render_image_full(data[:6], 1.0, 9.0))))
+    assert np.array_equal(pixels[:6, :, 0], gray)
 
 
 def test_render_image_slice_is_rgba():
@@ -119,3 +136,30 @@ def test_render_variance():
         mode="full",
     )
     assert png_bytes.startswith(PNG_SIGNATURE)
+
+
+@pytest.mark.parametrize("bit", [None, 21])
+@pytest.mark.parametrize("mode", ["full", "slice"])
+def test_render_flags_leaves_pixels_outside_the_frame_transparent(bit, mode):
+    # Outside the native frame the regridded wavelength map is NaN and flags are
+    # 0, which must not read as "no flags set" on real detector pixels.
+    flags = np.zeros((10, 10), dtype=np.int32)
+    flags[2, 2] = 1 << 21
+    wave = np.full((10, 10), 1.3, dtype=np.float32)
+    wave[6:, :] = np.nan
+
+    png = render_flags(
+        flags=flags,
+        wavelength=wave,
+        channel_wavelength=1.3,
+        half_window=0.05,
+        bit=bit,
+        mode=mode,
+    )
+
+    img = Image.open(io.BytesIO(png))
+    assert img.mode in ("LA", "RGBA")
+    pixels = np.asarray(img)
+    assert (pixels[6:, :, -1] == 0).all()
+    assert (pixels[:6, :, -1] > 0).all()
+    assert pixels[2, 2, 0] == 255  # the flagged pixel keeps its value
